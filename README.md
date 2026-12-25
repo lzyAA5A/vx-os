@@ -21,6 +21,18 @@ second program on the VX disk
 [pid 2 HELLO2] finished
 ```
 
+**克隆下来就能跑**（不需要板子，Windows + PowerShell，需要 mingw gcc 在 PATH 上）：
+
+```powershell
+git clone https://github.com/lzyAA5A/vx-os.git
+cd vx-os
+.\build_host.ps1 -Tools     # 编译模拟器 _tmp\vxos.exe 和测试工具 _tmp\cctest.exe
+.\run_tests.ps1             # 11 项回归测试，全绿
+python tools\vxterm.py      # 打开终端 + 上传下载的图形界面（默认连模拟器）
+```
+
+连真板子：`python tools\vxterm.py --port COM8`（串口 115200）；烧写固件见第 10 节。
+
 ---
 
 ## 1. 为什么要「字节码 VM」而不是直接跑 ARM 机器码
@@ -349,6 +361,7 @@ GET <文件>   设备 → 电脑     设备打印 SENDING <n> bytes，电脑发 
 ### 8.4 自测（不需要人看着）
 
 ```powershell
+.\build_host.ps1 -Tools       # 先建 _tmp\vxos.exe 和 _tmp\cctest.exe，测试要用（见第 10 节）
 .\run_tests.ps1               # 11 项：5 个 C 程序（含深层嵌套 t_ctrl/s5_deep）+ 6 个整段会话
                               # （文件系统 / 多任务 / 扩展库 / 换页 / I2C-OLED-DHT / C 程序驱动外设）
 python tools\test_xfer.py     # 13 项：文本/二进制/单字节/1.4KB 随机 往返字节一致,
