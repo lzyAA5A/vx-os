@@ -1,0 +1,21 @@
+COPY CON IO.C
+/* reads the DHT22 on pin 7 and paints the OLED from inside a VM task */
+int main() {
+    int t, h;
+    oled_clear();
+    oled_text(0, "VX-OS SENSOR");
+    t = dht_temp(7);
+    h = dht_hum(7);
+    con_write("temp10=");
+    con_writeint(t);
+    con_write(" hum10=");
+    con_writeint(h);
+    con_writeln();
+    if (t > 0) { oled_text(1, "DHT22 OK"); }
+    if (t < 0) { oled_text(1, "DHT22 FAIL"); }
+    oled_text(3, "SEE CONSOLE");
+    return 0;
+}
+.
+CC IO.C
+RUN IO.C

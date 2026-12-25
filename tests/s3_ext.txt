@@ -1,0 +1,44 @@
+COPY CON MATH.C
+/* MATH.C - an extension library.  Every non-static function is exported and
+ * becomes callable from other programs after  EXT BUILD MATH.C  */
+int add3(int a, int b, int c) { return a + b + c; }
+int mul(int a, int b) { return a * b; }
+int sqr(int x) { return x * x; }
+int gcd(int a, int b) {
+    while (b != 0) {
+        int t;
+        t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+.
+EXT LIST
+EXT BUILD MATH.C
+EXT LIST
+API
+COPY CON USEMATH.C
+extern void con_write(char *s);
+extern void con_writeint(int n);
+extern void con_writeln();
+extern int sqr(int x);
+extern int add3(int a, int b, int c);
+extern int gcd(int a, int b);
+int main() {
+    con_write("sqr(7) = ");
+    con_writeint(sqr(7));
+    con_writeln();
+    con_write("add3(1,2,3) = ");
+    con_writeint(add3(1, 2, 3));
+    con_writeln();
+    con_write("gcd(1071,462) = ");
+    con_writeint(gcd(1071, 462));
+    con_writeln();
+    return 0;
+}
+.
+RUN USEMATH.C
+EXT DEL MATH
+RUN USEMATH.C
+EXT LIST

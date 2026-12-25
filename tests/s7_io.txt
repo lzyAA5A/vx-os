@@ -1,0 +1,11 @@
+I2C
+I2C 1
+DHT
+DHT 7
+DHT 5
+OLED
+OLED CLS
+OLED 0 VX-OS IO TEST
+OLED 3 TEMP 17.5~C
+OLED scrolling line one
+OLED scrolling line two

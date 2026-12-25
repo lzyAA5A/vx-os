@@ -1,0 +1,16 @@
+# build output / toolchains / scratch space (all created by the build scripts)
+_tmp/
+/arduino/
+tools/_tmp/
+_g.out
+_g.err
+
+# python
+__pycache__/
+*.pyc
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

@@ -1,0 +1,29 @@
+VER
+DIR
+RUN HELLO.C
+COPY CON BLINK.C
+extern int  gpio_mode(int pin, int mode);
+extern int  gpio_write(int pin, int val);
+extern void sleep_ms(int ms);
+extern void con_write(char *s);
+extern int  pid();
+extern void con_writeint(int n);
+extern void con_writeln();
+int main() {
+    int i;
+    gpio_mode(13, 1);
+    con_write("blink in pid ");
+    con_writeint(pid());
+    con_writeln();
+    for (i = 0; i < 4; i = i + 1) {
+        gpio_write(13, i % 2);
+        sleep_ms(100);
+    }
+    con_write("blink done\n");
+    return 0;
+}
+.
+START BLINK.C
+PS
+MEM
+RUN BLINK.C

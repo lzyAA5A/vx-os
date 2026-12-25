@@ -1,0 +1,55 @@
+COPY CON TICK.C
+extern void con_write(char *s);
+extern void con_writeint(int n);
+extern void con_writeln();
+extern int  pid();
+extern void sleep_ms(int ms);
+extern int  gpio_mode(int pin, int mode);
+extern int  gpio_write(int pin, int val);
+int main() {
+    int i;
+    con_write("[ticker pid ");
+    con_writeint(pid());
+    con_write("]\n");
+    gpio_mode(13, 1);
+    for (i = 0; i < 4; i = i + 1) {
+        gpio_write(13, i % 2);
+        con_write("tick ");
+        con_writeint(i);
+        con_writeln();
+        sleep_ms(60);
+    }
+    con_write("[ticker done]\n");
+    return 0;
+}
+.
+COPY CON BLINK.C
+extern void con_write(char *s);
+extern void con_writeint(int n);
+extern void con_writeln();
+extern int  pid();
+extern int  gpio_write(int pin, int val);
+int main() {
+    int i;
+    con_write("[blinker pid ");
+    con_writeint(pid());
+    con_write("]\n");
+    for (i = 0; i < 300; i = i + 1) {
+        gpio_write(12, i % 2);
+    }
+    con_write("[blinker done]\n");
+    return 0;
+}
+.
+START TICK.C
+START BLINK.C
+PS
+PIN 13 OUT
+PIN 13 ON
+PIN 13
+PINS
+AR 0
+AW 9 128
+TONE 8 440 100
+MEM
+PS

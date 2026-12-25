@@ -1,0 +1,18 @@
+VER
+DIR
+COPY CON HELLO2.C
+extern void con_write(char *s);
+extern void con_writeint(int n);
+extern void con_writeln();
+int main() {
+    int i;
+    con_write("second program on the VX disk\n");
+    for (i = 1; i <= 5; i = i + 1) { con_writeint(i); con_write(" "); }
+    con_writeln();
+    return 0;
+}
+.
+DIR
+CC HELLO2.C
+DIR
+RUN HELLO2.C

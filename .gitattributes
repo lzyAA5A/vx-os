@@ -1,0 +1,4 @@
+# the kernel is built on Windows (mingw gcc / arduino-cli) but the sources are
+# plain LF text - keep them that way so a checkout on any platform is identical
+* text=auto eol=lf
+*.ps1 text eol=crlf
