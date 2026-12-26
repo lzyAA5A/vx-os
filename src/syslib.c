@@ -313,6 +313,30 @@ static u8 n_dht_hum(struct vx_vm *vm, u32 a1, u32 a2, u32 a3, u32 a4, u32 *ret)
     return VX_R_QUANTUM;
 }
 
+/* rtc_now(dst) - write "YYYY-MM-DD HH:MM:SS" into the caller's buffer.
+ * 0 = written, -1 = no clock at 0x32, -2 = the clock's calendar was never
+ * set (year 0xFF), which is what a fresh SD2405 reports. */
+static u8 n_rtc_now(struct vx_vm *vm, u32 a1, u32 a2, u32 a3, u32 a4, u32 *ret)
+{
+    struct vx_proc *p = vx_current_proc();
+    struct vx_clock c;
+    char s[24];
+    u32 i;
+    (void)a2; (void)a3; (void)a4;
+    if (!p) return VX_R_TRAP;
+    if (!rtc_present()) { *ret = (u32)(int32_t)-1; return VX_R_QUANTUM; }
+    if (rtc_read(&c) != 0) { *ret = (u32)(int32_t)-1; return VX_R_QUANTUM; }
+    if (!rtc_valid(&c)) { *ret = (u32)(int32_t)-2; return VX_R_QUANTUM; }
+    rtc_format(&c, s, (int)sizeof(s));
+    for (i = 0; i < 20; i++) {
+        char ch = s[i];
+        if (vx_virt_write(&p->mmu, a1 + i, &ch, 1) != 0) return bad_ptr(vm, a1 + i);
+        if (!ch) break;
+    }
+    *ret = 0;
+    return VX_R_QUANTUM;
+}
+
 /* ------------------------------ memory ----------------------------------- */
 static u8 n_mem_alloc(struct vx_vm *vm, u32 a1, u32 a2, u32 a3, u32 a4, u32 *ret)
 {
@@ -533,6 +557,7 @@ static const struct { const char *name; u8 arity; vx_native_fn fn; } g_builtin[]
     { "oled_rows",       0, n_oled_rows       },
     { "dht_temp",        1, n_dht_temp        },
     { "dht_hum",         1, n_dht_hum         },
+    { "rtc_now",         1, n_rtc_now         },
     { "mem_alloc",       1, n_mem_alloc       },
     { "mem_free_pages",  0, n_mem_free_pages  },
     { "fs_size",         1, n_fs_size         },

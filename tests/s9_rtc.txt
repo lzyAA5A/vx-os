@@ -1,0 +1,27 @@
+I2C
+RTC
+RTC SET 2026-12-27 08:30:00
+RTC
+SLEEP 2200
+RTC
+RTC SET 2026-13-01 00:00:00
+RTC SET
+COPY CON RTC.C
+char b[24];
+void main()
+{
+    int rc;
+    rc = rtc_now(b);
+    if (rc == 0) {
+        con_write("rtc: ");
+        con_write(b);
+        con_writeln();
+    } else {
+        con_write("rtc error ");
+        con_writeint(rc);
+        con_writeln();
+    }
+}
+.
+CC RTC.C
+RUN RTC.C

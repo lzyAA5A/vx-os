@@ -169,6 +169,7 @@ static void cmd_help(void)
         "I2C [bus]         scan an I2C bus (0 = A4/A5, 1 = Qwiic) for devices",
         "OLED [CLS | <row> <text> | <text>]  drive the SSD1306 (no args = status)",
         "DHT [pin]         read a DHT22 (default pin 7): temperature and humidity",
+        "RTC               read the SD2405 RTC at 0x32 (RTC SET YYYY-MM-DD HH:MM:SS)",
         "EXT LIST          installed libraries     EXT BUILD <f.c> [name]",
         "EXT INSTALL <f>   load a prebuilt .EXT    EXT DEL <name>  unload",
         "API               list the native library (callable from C programs)",
@@ -609,6 +610,7 @@ static void cmd_i2c(char *t[], u32 n)
             k_puts("  device at 0x");
             k_puthex2(a);
             if (a == 0x3C || a == 0x3D) k_puts("  (SSD1306 OLED)");
+            else if (a == 0x32) k_puts("  (SD2405 RTC)");
             else if (a == 0x3F) k_puts("  (HD44780 LCD backpack)");
             else if (a == 0x68 || a == 0x69) k_puts("  (DS1307/DS3231 RTC or MPU6050)");
             else if (a == 0x20 || a == 0x21 || a == 0x22) k_puts("  (PCF8574 expander)");
@@ -711,6 +713,83 @@ static void cmd_dht(char *t[], u32 n)
     k_putint(hum10 / 10); k_puts(".");
     k_putint(hum10 % 10);
     k_puts(" %RH\r\n");
+}
+
+/* ------------------------------------------------------------- RTC ------- */
+/* read exactly w decimal digits, -1 when they are not there */
+static int rtc_rdn(const char *p, int w, int *out)
+{
+    int v = 0, i;
+    for (i = 0; i < w; i++) {
+        if (p[i] < '0' || p[i] > '9') return -1;
+        v = v * 10 + (p[i] - '0');
+    }
+    *out = v;
+    return 0;
+}
+
+static void cmd_rtc(char *t[], u32 n)
+{
+    struct vx_clock c;
+    char buf[24];
+
+    if (n >= 2 && ks_ieq(t[1], "SET")) {
+        char s[28];
+        u32 i, k = 0;
+        int y4, mo, d, h, mi, sec, rc;
+        if (n < 3) { err("usage: RTC SET YYYY-MM-DD HH:MM:SS"); return; }
+        for (i = 2; i < n && k < (u32)sizeof(s) - 2; i++) {
+            if (k) s[k++] = ' ';
+            for (const char *q = t[i]; *q && k < (u32)sizeof(s) - 2; q++) s[k++] = *q;
+        }
+        s[k] = 0;
+        if (k < 19 || s[4] != '-' || s[7] != '-' || (s[10] != ' ' && s[10] != 'T') ||
+            s[13] != ':' || s[16] != ':' ||
+            rtc_rdn(s + 0, 4, &y4) != 0 || rtc_rdn(s + 5, 2, &mo) != 0 ||
+            rtc_rdn(s + 8, 2, &d) != 0 || rtc_rdn(s + 11, 2, &h) != 0 ||
+            rtc_rdn(s + 14, 2, &mi) != 0 || rtc_rdn(s + 17, 2, &sec) != 0) {
+            err("usage: RTC SET YYYY-MM-DD HH:MM:SS");
+            return;
+        }
+        if (y4 < 2000 || y4 > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31 ||
+            h > 23 || mi > 59 || sec > 59) {
+            err("that is not a date the clock can hold (2000-2099)");
+            return;
+        }
+        c.year = (u8)(y4 - 2000);
+        c.month = (u8)mo;
+        c.day = (u8)d;
+        c.hour = (u8)h;
+        c.minute = (u8)mi;
+        c.second = (u8)sec;
+        c.week = (u8)rtc_day_of_week(y4, mo, d);
+        rc = rtc_write(&c);
+        if (rc != 0) { err("RTC did not accept the time (no answer at 0x32)"); return; }
+        rtc_format(&c, buf, (int)sizeof(buf));
+        if (rtc_read(&c) == 0 && rtc_valid(&c)) {      /* read it back */
+            rtc_format(&c, buf, (int)sizeof(buf));
+            k_puts("RTC set: "); k_puts(buf); k_crlf();
+        } else {
+            k_puts("RTC set, but the read-back looks wrong (check the backup cell)\r\n");
+        }
+        return;
+    }
+
+    if (!rtc_present()) {
+        k_puts("no RTC answered at I2C 0x32 (SD2405 wants SDA 18 / SCL 19)\r\n");
+        return;
+    }
+    if (rtc_read(&c) != 0) { err("RTC 0x32 did not answer the read"); return; }
+    rtc_format(&c, buf, (int)sizeof(buf));
+    k_puts("RTC SD2405AL at 0x32: "); k_puts(buf);
+    if (rtc_valid(&c)) {
+        static const char *const wd[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+        k_puts("  ");
+        k_puts(wd[c.week % 7]);
+    } else {
+        k_puts("  (calendar never set - RTC SET YYYY-MM-DD HH:MM:SS)");
+    }
+    k_crlf();
 }
 
 /* list what a module exports, so BUILD/INSTALL answers "what can I call?" */
@@ -926,6 +1005,7 @@ void sh_line(const char *line)
         if (ks_ieq(cmd, "I2C")) { cmd_i2c(t, n); return; }
         if (ks_ieq(cmd, "OLED")) { cmd_oled(t, n); return; }
         if (ks_ieq(cmd, "DHT")) { cmd_dht(t, n); return; }
+        if (ks_ieq(cmd, "RTC")) { cmd_rtc(t, n); return; }
         if (ks_ieq(cmd, "AR")) {
             if (!c1) { err("usage: AR <pin>"); return; }
             k_puts("A"); k_putint((int)ks_atou(c1)); k_puts(" = ");

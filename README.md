@@ -10,7 +10,7 @@
 
 ```
 VX:\>VER
-VX-OS 0.9.8 32-bit protected-multitasking shell
+VX-OS 0.9.9 32-bit protected-multitasking shell
 built Dec 25 2026 00:56:47
 target: Arduino UNO R4 WiFi (RA4M1, Cortex-M4F)  port: sim
 
@@ -248,6 +248,7 @@ DOS 风味的极小文件系统（`src/fs.c`）：8.3 大写文件名、支持�
 | `I2C [bus]` | 扫 I2C 总线（`0` = A4/A5，`1` = Qwiic），列出应答地址并猜器件名 |
 | `OLED [CLS \| <行> <文字> \| <文字>]` | SSD1306 0.96" 屏：无参数看状态、`CLS` 清屏、`OLED 3 TEXT` 写第 3 行、`OLED 文字` 滚屏 |
 | `DHT [pin]` | 读 DHT22（默认 7 号脚）：温度 + 湿度，校验和不过会明确报错 |
+| `RTC` / `RTC SET YYYY-MM-DD HH:MM:SS` | 读 / 写 SD2405 实时时钟（I2C `0x32`），顺带打印星期；日历没设过会直接说明 |
 | `EXT [LIST\|BUILD <f.c> [name]\|INSTALL <f.ext> [name]\|DEL <name>]` | 扩展库管理 |
 | `API` | 列出本地库（C 程序可 `extern` 的全部函数） |
 | `TIME` / `SLEEP <ms>` | 运行时长 / shell 暂停 |
@@ -362,8 +363,9 @@ GET <文件>   设备 → 电脑     设备打印 SENDING <n> bytes，电脑发 
 
 ```powershell
 .\build_host.ps1 -Tools       # 先建 _tmp\vxos.exe 和 _tmp\cctest.exe，测试要用（见第 10 节）
-.\run_tests.ps1               # 11 项：5 个 C 程序（含深层嵌套 t_ctrl/s5_deep）+ 6 个整段会话
-                              # （文件系统 / 多任务 / 扩展库 / 换页 / I2C-OLED-DHT / C 程序驱动外设）
+.\run_tests.ps1               # 12 项：5 个 C 程序（含深层嵌套 t_ctrl/s5_deep）+ 7 个整段会话
+                              # （文件系统 / 多任务 / 扩展库 / 换页 / I2C-OLED-DHT / C 程序驱动外设
+                              #   / RTC 走秒与 RTC SET 与 rtc_now()）
 python tools\test_xfer.py     # 13 项：文本/二进制/单字节/1.4KB 随机 往返字节一致,
                               # 超限被拒, 上传 C 源码→板上编译→运行, 上传建扩展库, 掉电重连仍在
 python tools\probe_gui.py     # 6 项：真开一次窗口, 连接→终端有输出→列表→上传→下载
@@ -381,7 +383,7 @@ python tools\probe_gui_nopyserial.py COM8  # 用没装 pyserial 的解释器跑�
 点连接 → 终端里出现 prompt 和 `DIR /M` 输出、右侧列表拿到 `HELLO.C 535` ——
 也就是「连不上设备」那个问题在这个版本里已经复现不了。
 
-## 9. 本地库（C 程序可调用的 36 个函数，`API` 可列）
+## 9. 本地库（C 程序可调用的 37 个函数，`API` 可列）
 
 ```
 con_putc(c)  con_write(s)  con_writeint(n)  con_writehex(n)  con_writeln()
@@ -389,7 +391,7 @@ con_getc()   time_ms()     sleep_ms(ms)     exit(code)       yield()      pid()
 gpio_mode(pin, mode)   gpio_write(pin, v)   gpio_read(pin)
 gpio_analog_read(pin)  gpio_analog_write(pin, v)  gpio_tone(pin, hz, ms)  gpio_count()
 oled_text(row, s)   oled_clear()   oled_rows()
-dht_temp(pin)       dht_hum(pin)
+dht_temp(pin)       dht_hum(pin)   rtc_now(buf)
 mem_alloc(bytes)   mem_free_pages()
 fs_size(path)  fs_read(path, buf, len)  fs_write(path, buf, len)  fs_del(path)
 str_len(s)  str_cmp(a, b)  str_copy(dst, src)  str_cat(dst, src)
@@ -403,6 +405,8 @@ ext_has(name)   rand()   kill(pid)
 `dht_temp(pin)` / `dht_hum(pin)` 返回**十分之一**单位（`206` = 20.6 °C，`312` = 31.2 %RH），
 失败时返回 `-9999` / `-1`；两个函数共用同一次采样（传感器 2 秒才能采一次），
 所以连着调用拿到的是**同一批数据**。
+`rtc_now(buf)` 把实时时钟写成 `"YYYY-MM-DD HH:MM:SS"`（19 个字符 + NUL）放进你的缓冲区，
+返回 `0` = 成功、`-1` = 总线上没有时钟、`-2` = 时钟在但日历从没设过（新芯片的年份是 `0xFF`）。
 
 ## 9.1 外接设备：0.96" OLED（I2C）+ DHT22（7 号脚）
 
@@ -440,12 +444,66 @@ temp10=206 hum10=312
 ```
 
 - **固件成本**：加这两个驱动（含 Wire 库的 3 个 255 字节缓冲）后，
-  板子固件 `111008 B`（42% flash）、静态 RAM `28216 B`（86%），
+  板子固件 `113840 B`（43% flash）、静态 RAM `28216 B`（86%），
   本地栈实测峰值 640 B / 2944 B。
 - **PC 模拟器里也能测**：`port_i2c_*` 假装应答 `0x3C` 并**保留显存内容**，
   `VX_OLEDDUMP=<文件>` 会把屏幕导成 128x64 的 ASCII 点阵图（`#`/`.`），
   所以字形、翻页、滚屏都能在没有屏幕的机器上验；`port_dht_raw` 返回固定
   `30.0 %RH / 20.0 °C` 且实时算校验和，驱动里的查表与缩放真的跑过了。
+
+## 9.2 外接设备：SD2405 实时时钟（I2C `0x32`）
+
+DFRobot Gravity SD2405 RTC 挂在同一条 I2C 上（A4/A5），地址 **`0x32`**。
+真板子上一条命令就认出来了，`RTC` 读出来的是这个：
+
+```
+VX:\>I2C
+scanning I2C bus 0 (A4/A5, SDA 18, SCL 19)
+  device at 0x32  (SD2405 RTC)
+  device at 0x3C  (SSD1306 OLED)
+2 device(s)
+
+VX:\>RTC
+RTC SD2405AL at 0x32: 0000-10-00 10:06:56  (calendar never set - RTC SET YYYY-MM-DD HH:MM:SS)
+
+VX:\>RTC SET 2026-12-27 00:30:00
+RTC set: 2026-12-27 00:30:00
+
+VX:\>RTC
+RTC SD2405AL at 0x32: 2026-12-27 00:30:00  Sun
+```
+
+寄存器表（和 Linux 的 `drivers/rtc/rtc-sd2405al.c` 一致）：
+`0x00` 秒、`0x01` 分、`0x02` 时（**bit7 = 24 小时制**，12 小时制时 bit5 = PM）、
+`0x03` 星期、`0x04` 日、`0x05` 月、`0x06` 年，**全是 BCD**；
+`0x0F` 的 bit7/bit2 是 `WRTC3/WRTC2`、`0x10` 的 bit7 是 `WRTC1`；`0x14..0x1F` 是通用 RAM（不是时钟，读出来是乱值）。
+
+- **读**：先写寄存器指针 `0x00`，再连读 7 个字节，一条事务搞定。
+- **写**：这芯片挑顺序——先置 `WRTC1`，再置 `WRTC2|WRTC3`，否则写进去的字节被直接忽略；
+  写完 7 个日历寄存器后要清 `TTF`（`0x12`），再按相反顺序关掉写允许。
+  `src/rtc.c` 的 `rtc_reg_modify()` 就是干这个的读改写（相当于 `regmap_update_bits()`），
+  星期由 `rtc_day_of_week()`（Sakamoto 算法）自己算，不用你填。
+- **新芯片的坑**：出厂/掉电后它把年份写成 `0xFF`、日写成 `0x00`，秒却在正常走
+  （实测 `10:06:56` 一直在跳）。所以 `rtc_valid()` 会检查年份 `<= 99`、月 1..12、日 1..31，
+  不合法就明确打印「calendar never set」，而不是给你一个 `20165-10-0` 这种鬼日期。
+- **掉电保持**（实测）：设好时间后 `REBOOT` 重启主控，`RTC` 读回来还是对的
+  （`00:30:21` → 重启 → `00:30:35`，而 `MEM` 里的 `uptime` 已经归零），说明振荡器和走时跟主控复位无关。
+- **VM 任务里也能读**：`rtc_now(buf)` 是本地库函数，`tests\demo_clock.c` 就是
+  每秒把时间刷到 OLED 上（板上实测 666 字节源码 → `1244` 字节镜像）：
+
+```
+VX:\>RUN CLOCK.C
+[pid 2] CLOCK started
+2026-12-27 00:30:21
+clock demo done
+[pid 2 CLOCK] finished
+```
+
+- **PC 模拟器里也能测**：`port\host_main.c` 的假 SD2405 保留 `0x00..0x1F` 一个寄存器文件，
+  日历**真的会走**（按 `port_time_ms()` 推算进位），而且**遵守写允许位**——
+  驱动要是忘了 `WRTC1/WRTC2/WRTC3` 的顺序，模拟器里一样写不进去。
+  `tests\s9_rtc.txt` 就是拿这个跑 BCD 解码、走秒、`RTC SET` 和 `rtc_now()`。
+- **成本**：固件 `113840 B`（43% flash），静态 RAM 还是 `28216 B`（86%，驱动一字节静态变量也没加）。
 
 ## 10. 构建与运行
 
@@ -482,7 +540,7 @@ $env:ARDUINO_DIRECTORIES_USER = '_tmp\arduino15\user'
 **实测构建结果**（`arduino:renesas_uno` 1.6.0 / arm-none-eabi-gcc 7.2.1）：
 
 ```
-Sketch uses 111008 bytes (42%) of program storage space. Maximum is 262144 bytes.
+Sketch uses 113840 bytes (43%) of program storage space. Maximum is 262144 bytes.
 Global variables use 28216 bytes (86%) of dynamic memory, leaving 4552 bytes for local variables.
 ```
 
@@ -568,7 +626,7 @@ bootloader     : 15400 / 15400 bytes intact
 compared       : 97712 bytes at 0x04000
 identical      : 97712 / 97712
 RESULT         : OK - image is in flash
-VX-OS 0.9.8 32-bit protected-multitasking shell
+VX-OS 0.9.9 32-bit protected-multitasking shell
 ```
 
 掉电重启也正常：bootloader 检查 `flash[0x4000] & 0xFF000000 == 0x20000000`（app 的
@@ -588,7 +646,7 @@ include/vx_fs.h     文件系统接口
 include/vx_syslib.h 本地库表（48 个槽位，可被扩展库追加）
 include/vx_cc.h     C 编译器接口      include/vx_ext.h  扩展库接口
 include/vx_kern.h   输出/字符串/控制台行编辑/shell 接口
-include/vx_dev.h    SSD1306 OLED + DHT22 驱动接口
+include/vx_dev.h    SSD1306 OLED + DHT22 + SD2405 RTC 驱动接口
 include/vx_font.h   5x7 点阵字库（由 tools/gen_font.py 生成，勿手改）
 
 src/vm.c      解释器 + 手写 MMU（xlate/trap/W^X/页池）
@@ -602,6 +660,7 @@ src/shell.c   DOS 风格命令解释器（含 COPY CON 录入、DIR /M、PUT/GET
 src/xfer.c    文件传输设备端（XMODEM-CRC 收发，PUT/GET 的实现）
 src/oled.c    SSD1306 驱动：初始化序列、文本格子、按页刷新（不需要 1KB 显存）
 src/dht.c     DHT22 解码：校验和、符号位、量程检查、2 秒采样缓存
+src/rtc.c     SD2405 时钟：BCD 解码、WRTC 写允许顺序、Sakamoto 星期、rtc_valid 日历校验
 src/swap.c    手写换页（8 个磁盘块 = 1 页，抢占时把页挤出/拉回）
 
 include/vx_xfer.h   上传/下载接口   tools/vxlink.py 同协议的电脑端
@@ -910,3 +969,53 @@ error: out of memory frames
 实机读数提醒：湿度这次读到 `92.5 %RH` 后一路降到 `74.4 %RH`（温度稳定在 21.2~22.1 °C）。
 校验和每次都通过，读数是从高往低连续变化，说明是传感器被手碰过 / 刚上电还没干 ——
 不是驱动算错（同一时刻 shell 的 `DHT 7` 和 VM 任务的数字一致）。
+
+## 14.2 时钟面板 `CLOCK.C`（把 SD2405 的时间每秒刷到屏幕上）
+
+源码在 `tests\demo_clock.c`（666 字节，编译器上限是 1023 字节），
+整段只有一次 `rtc_now()` 调用是「硬件」，其余都是普通 C：
+
+```c
+char t[24];
+
+void main()
+{
+    int rc, i;
+    oled_clear();
+    oled_text(0, "VX-OS CLOCK");
+    rc = rtc_now(t);
+    if (rc == 0) {
+        oled_text(1, "SD2405 0x32 OK");
+        oled_text(3, t);
+        con_write(t);
+        con_writeln();
+    } else {
+        oled_text(1, "NO CLOCK");
+        con_write("rtc_now rc=");
+        con_writeint(rc);
+        con_writeln();
+    }
+    for (i = 0; i < 5; i++) {
+        sleep_ms(1000);
+        rc = rtc_now(t);
+        if (rc == 0) oled_text(3, t);
+    }
+    oled_text(5, "done");
+    con_write("clock demo done");
+    con_writeln();
+}
+```
+
+板上实测（`python tools\vxcli.py --port COM8 put tests\demo_clock.c CLOCK.C`）：
+
+```
+VX:\>CC CLOCK.C
+compiled: CLOCK.VX  1244 bytes
+VX:\>RUN CLOCK.C
+[pid 2] CLOCK started
+2026-12-27 00:30:21
+clock demo done
+[pid 2 CLOCK] finished
+```
+
+每秒刷一次 OLED 第 3 行，五秒后结束 —— 走时、显示、退出都齐了。

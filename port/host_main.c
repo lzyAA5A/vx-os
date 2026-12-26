@@ -268,14 +268,84 @@ static void oled_dump(void)
 
 int port_i2c_probe(int bus, int addr7)
 {
-    return (bus == 0 && addr7 == 0x3C) ? 0 : -1;   /* one fake panel only */
+    if (bus != 0) return -1;
+    return (addr7 == 0x3C || addr7 == 0x32) ? 0 : -1;  /* panel + RTC */
+}
+
+/* ------------------------- fake SD2405 RTC (0x32) ------------------------ */
+/* Registers 0x00..0x06 are the calendar in BCD and they really advance: the
+ * driver's decoding runs on live data, and "RTC SET" can be tested in the
+ * simulator.  The write-enable bits are honoured the way the chip does it,
+ * so a driver that forgets the WRTC1/WRTC2/WRTC3 order fails here too. */
+static u8  g_rtc[0x20];
+static int g_rtc_ptr;
+static u32 g_rtc_set_ms;
+static u8 g_rtc_base[7];               /* the calendar as written/at start */
+
+static u8 bcd_of(int v) { return (u8)(((v / 10) << 4) | (v % 10)); }
+static int bin_of(u8 v) { return (v >> 4) * 10 + (v & 0x0F); }
+
+static void rtc_init_sim(void)
+{
+    static const u8 boot[7] = { 0x00, 0x00, 0x92, 0x05, 0x25, 0x12, 0x26 }; /* 12:00:00 2026-12-25 */
+    u32 i;
+    for (i = 0; i < 0x20; i++) g_rtc[i] = 0;
+    for (i = 0; i < 7; i++) { g_rtc[i] = boot[i]; g_rtc_base[i] = boot[i]; }
+    g_rtc[0x0F] = 0x01;                /* CTR1: WRTC bits clear = protected */
+    g_rtc_set_ms = port_time_ms();
+}
+
+static void rtc_sync(void)             /* recompute the calendar from elapsed ms */
+{
+    u32 el = (port_time_ms() - g_rtc_set_ms) / 1000u;
+    int s = bin_of(g_rtc_base[0]) + (int)el;
+    int mi = bin_of(g_rtc_base[1]) + s / 60;
+    int h  = bin_of(g_rtc_base[2] & 0x3F) + mi / 60;
+    int d  = bin_of(g_rtc_base[4]) + h / 24;
+    int mo = bin_of(g_rtc_base[5]);
+    int yr = bin_of(g_rtc_base[6]);
+    static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    s %= 60; mi %= 60; h %= 24;
+    while (d > mdays[(mo - 1) % 12]) { d -= mdays[(mo - 1) % 12]; if (++mo > 12) { mo = 1; if (++yr > 99) yr = 0; } }
+    g_rtc[0] = bcd_of(s);
+    g_rtc[1] = bcd_of(mi);
+    g_rtc[2] = (u8)(bcd_of(h) | 0x80);
+    g_rtc[3] = bcd_of((bin_of(g_rtc_base[3]) + (int)el / 86400) % 7);
+    g_rtc[4] = bcd_of(d);
+    g_rtc[5] = bcd_of(mo);
+    g_rtc[6] = bcd_of(yr);
+}
+
+static int rtc_write_enabled(void)
+{
+    return (g_rtc[0x10] & 0x80) && (g_rtc[0x0F] & 0x84) == 0x84;
 }
 
 int port_i2c_write(int bus, int addr7, const void *buf, u32 len)
 {
     const u8 *p = (const u8 *)buf;
     u32 i;
-    if (bus != 0 || addr7 != 0x3C) return -1;   /* no ACK */
+    if (bus != 0) return -1;
+    if (addr7 == 0x32) {                       /* the fake RTC */
+        if (!len) return 0;
+        if (len == 1) { g_rtc_ptr = p[0] & 0x1F; return 0; }
+        g_rtc_ptr = p[0] & 0x1F;               /* first byte is the pointer */
+        for (i = 1; i < len; i++) {
+            int reg = (g_rtc_ptr + (int)i - 1) & 0x1F;
+            if (reg <= 0x06 || reg == 0x12) {  /* calendar + TTF need WRTC */
+                if (!rtc_write_enabled()) continue;
+                g_rtc[reg] = p[i];
+                if (reg <= 0x06) {
+                    g_rtc_base[reg] = (reg == 2) ? (u8)(p[i] & 0x3F) : p[i];
+                    if (reg == 0) g_rtc_set_ms = port_time_ms();
+                }
+            } else {
+                g_rtc[reg] = p[i];             /* control registers */
+            }
+        }
+        return 0;
+    }
+    if (addr7 != 0x3C) return -1;              /* no ACK */
     if (!len) return 0;
     if (p[0] == 0x00) {                        /* command stream */
         for (i = 1; i < len; i++) {
@@ -293,7 +363,14 @@ int port_i2c_write(int bus, int addr7, const void *buf, u32 len)
 
 int port_i2c_read(int bus, int addr7, void *buf, u32 len)
 {
-    (void)bus; (void)addr7; (void)buf; (void)len;
+    u8 *o = (u8 *)buf;
+    u32 i;
+    if (bus == 0 && addr7 == 0x32) {           /* the fake RTC answers */
+        rtc_sync();
+        for (i = 0; i < len; i++) o[i] = g_rtc[(g_rtc_ptr + (int)i) & 0x1F];
+        return 0;
+    }
+    (void)addr7;
     return -1;                                 /* an SSD1306 never talks back */
 }
 
@@ -347,6 +424,7 @@ int main(int argc, char **argv)
     if (g_pipe) { fprintf(stderr, "VX_PIPE is only implemented for the Windows build\n"); return 2; }
 #endif
 
+    rtc_init_sim();
     os_init();
 
     for (;;) {

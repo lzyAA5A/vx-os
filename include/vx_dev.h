@@ -37,4 +37,32 @@ int  dht_read(int pin, int *temp10, int *hum10);  /* 0 ok, <0 error */
 int  dht_temp(int pin);              /* tenths of C, -9999 when there is no reading */
 int  dht_hum(int pin);               /* tenths of %, -1 when there is no reading */
 
+/* ============================ RTC (SD2405AL) ============================== */
+/* The DFRobot Gravity SD2405 RTC sits on I2C at 0x32.  Registers 0x00..0x06
+ * are sec/min/hour/week/day/month/year in BCD; the hour register has bit7 =
+ * "24 hour mode" and bit5 = PM in 12 hour mode; writing needs the three
+ * WRTC enable bits set first (CTR2 bit7, then CTR1 bit7+bit2) or the chip
+ * silently ignores the bytes.  A fresh chip runs at 10:00:00 with year=0xFF
+ * and day=0x00 - i.e. the oscillator ticks but the calendar was never set,
+ * which is exactly what rtc_valid() reports. */
+
+#define RTC_ADDR      0x32           /* 7-bit address */
+
+struct vx_clock {
+    u8 year;                         /* 0..99  -> 2000 + year */
+    u8 month;                        /* 1..12 */
+    u8 day;                          /* 1..31 */
+    u8 hour;                         /* 0..23 */
+    u8 minute;                       /* 0..59 */
+    u8 second;                       /* 0..59 */
+    u8 week;                         /* 0..6, 0 = Sunday */
+};
+
+int  rtc_present(void);              /* 1 = something ACKs at 0x32 */
+int  rtc_read(struct vx_clock *c);   /* 0 ok, -1 no answer, -2 bad BCD */
+int  rtc_write(const struct vx_clock *c);  /* 0 ok, <0 error */
+int  rtc_valid(const struct vx_clock *c);  /* 1 = plausible calendar */
+int  rtc_day_of_week(int y, int m, int d); /* 0..6, 0 = Sunday */
+void rtc_format(const struct vx_clock *c, char *out, int outlen); /* 19 chars */
+
 #endif /* VX_DEV_H */

@@ -5,6 +5,10 @@ tools/_tmp/
 _g.out
 _g.err
 
+# the simulator's 8 KB disk image (created on first run / by the tests)
+vxstore.img
+_tmp/**/vxstore.img
+
 # python
 __pycache__/
 *.pyc

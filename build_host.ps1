@@ -21,7 +21,7 @@ if (-not $CC) {
 }
 if (-not $CC) { throw 'no C compiler found - pass -CC <path>' }
 
-$sources = @('vm.c','swap.c','fs.c','sched.c','syslib.c','cc.c','ext.c','kernel.c','shell.c','xfer.c','oled.c','dht.c') |
+$sources = @('vm.c','swap.c','fs.c','sched.c','syslib.c','cc.c','ext.c','kernel.c','shell.c','xfer.c','oled.c','dht.c','rtc.c') |
            ForEach-Object { Join-Path $root "src\$_" }
 $portFiles = if ($Tools) { @((Join-Path $root 'tools\port_stub.c'), (Join-Path $root 'tools\cctest.c')) }
              else        { @((Join-Path $root 'port\host_main.c')) }

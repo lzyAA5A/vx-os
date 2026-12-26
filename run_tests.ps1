@@ -94,7 +94,8 @@ $sessions = @(
     # I2C / OLED / DHT22: the simulator answers as one SSD1306 at 0x3C and one
     # DHT22 on pin 7, so the portable drivers (checksum, scaling, text grid,
     # page writes) are exercised even with no hardware attached
-    @{ script = 's7_io.txt';   wants = @('device at 0x3C  (SSD1306 OLED)', '1 device(s)',
+    @{ script = 's7_io.txt';   wants = @('device at 0x3C  (SSD1306 OLED)',
+                                          'device at 0x32  (SD2405 RTC)', '2 device(s)',
                                           'no device answered',
                                           'DHT22 pin 7: 20.0 C, 30.0 %RH',
                                           'DHT read failed (no answer from the sensor)',
@@ -105,7 +106,18 @@ $sessions = @(
     # dht_hum / oled_text as natives, so the MMU-protected sandbox can drive
     # the display and the sensor without being able to touch the pins directly
     @{ script = 's8_iodev.txt'; wants = @('compiled: IO.VX', 'temp10=200 hum10=300',
-                                          '[pid 2 IO] finished') }
+                                          '[pid 2 IO] finished') },
+    # the SD2405 RTC at 0x32: the simulator keeps a live BCD calendar, so the
+    # BCD decode, the clock ticking, the SET path (needs the WRTC enable bits)
+    # and the rtc_now() native all get exercised
+    @{ script = 's9_rtc.txt';  wants = @('device at 0x32  (SD2405 RTC)',
+                                          'RTC SD2405AL at 0x32: 2026-12-25 12:00:0',
+                                          'RTC set: 2026-12-27 08:30:00',
+                                          '2026-12-27 08:30:02',
+                                          'that is not a date the clock can hold',
+                                          'usage: RTC SET YYYY-MM-DD HH:MM:SS',
+                                          'compiled: RTC.VX', 'rtc: 2026-12-27 08:30:0',
+                                          '[pid 2 RTC] finished') }
 )
 foreach ($s in $sessions) {
     $src = Join-Path $root ('tests\' + $s.script)

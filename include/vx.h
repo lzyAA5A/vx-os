@@ -173,7 +173,7 @@ void os_poll(void);      /* one kernel iteration: run a VM slice, then shell */
 #endif
 
 /* Boot banner / identification */
-#define VX_VERSION "0.9.8"
+#define VX_VERSION "0.9.9"
 #define VX_BANNER  "VX-OS " VX_VERSION " 32-bit protected-multitasking shell"
 
 /* Which port is this build for?  Override with -DVX_PORT_NAME_BARE=sim etc.
