@@ -31,12 +31,16 @@
 static int cc_ideq(const char *a, const char *b) { return ks_cmp(a, b) == 0; }
 
 /* ------------------------------------------------------------- limits --- */
-#define CC_MAX_CODE   (VX_CODE_PAGES * 256u)
+/* code words that fit in the image buffer behind the header.  This used to be
+ * VX_CODE_PAGES * 256 = 1024, which is 48 bytes past the end of g_img: a big
+ * program overwrote g_tk and the compiler then reported a nonsense parse error
+ * ("expected ) after arguments") instead of "program too large". */
+#define CC_MAX_CODE   ((CC_IMG_MAX - IH_WORDS * 4u) / 4u)
 #define CC_MAX_RO     352u
 #define CC_MAX_DATA   352u
 #define CC_MAX_SYMS   12u
 #define CC_MAX_PATCH  48u
-#define CC_MAX_FUNC   12u
+#define CC_MAX_FUNC   16u
 #define CC_MAX_GLOB   10u
 #define CC_MAX_LOC    12u
 #define CC_MAX_STRUCT 2u
@@ -1735,6 +1739,28 @@ static int cc_compile_ex(const char *src, u32 len, void *out, u32 outlen, int as
     }
     h[IH_NEXPORTS]   = nexp;
     h[IH_FLAGS]      = as_module ? VX_IMG_F_MODULE : 0;
+
+    /* the header + code + tables must all fit in g_img before anything is
+     * copied into it (the copy below is unchecked, so check here) */
+    {
+        u32 need = IH_WORDS * 4u + g_code_words * 4u
+                 + IMG_PAD4(g_ro_len) + IMG_PAD4(g_data_len)
+                 + g_nsyms * VX_SYM_LEN + g_npatch * 8u
+                 + (as_module ? nexp * VX_EXPORT_SIZE : 0u);
+#ifdef CC_DEBUG
+        {
+            extern int printf(const char *, ...);
+            printf("[image need=%u: code=%u words ro=%u data=%u syms=%u patch=%u]\n",
+                   need, g_code_words, g_ro_len, g_data_len, g_nsyms, g_npatch);
+        }
+#endif
+        if (need > CC_IMG_MAX) {
+            g_failed = 1;
+            ks_copy(g_err, "image too large: ", sizeof(g_err));
+            ks_cat(g_err, "shorten the program (fewer calls, less text)", sizeof(g_err));
+            return -1;
+        }
+    }
 
     off = IH_WORDS * 4u + g_code_words * 4u;
     for (i = 0; i < g_ro_len; i++) g_img[off + i] = g_ro[i];

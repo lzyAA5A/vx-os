@@ -10,7 +10,7 @@
 
 ```
 VX:\>VER
-VX-OS 0.9.9 32-bit protected-multitasking shell
+VX-OS 0.9.10 32-bit protected-multitasking shell
 built Dec 25 2026 00:56:47
 target: Arduino UNO R4 WiFi (RA4M1, Cortex-M4F)  port: sim
 
@@ -445,7 +445,7 @@ temp10=206 hum10=312
 ```
 
 - **固件成本**：加这两个驱动（含 Wire 库的 3 个 255 字节缓冲）后，
-  板子固件 `113840 B`（43% flash）、静态 RAM `28216 B`（86%），
+  板子固件 `114000 B`（43% flash）、静态 RAM `28328 B`（86%），
   本地栈实测峰值 640 B / 2944 B。
 - **PC 模拟器里也能测**：`port_i2c_*` 假装应答 `0x3C` 并**保留显存内容**，
   `VX_OLEDDUMP=<文件>` 会把屏幕导成 128x64 的 ASCII 点阵图（`#`/`.`），
@@ -532,7 +532,7 @@ clock demo done
   日历**真的会走**（按 `port_time_ms()` 推算进位），而且**遵守写允许位**——
   驱动要是忘了 `WRTC1/WRTC2/WRTC3` 的顺序，模拟器里一样写不进去。
   `tests\s9_rtc.txt` 就是拿这个跑 BCD 解码、走秒、`RTC SET` 和 `rtc_now()`。
-- **成本**：固件 `113840 B`（43% flash），静态 RAM 还是 `28216 B`（86%，驱动一字节静态变量也没加）。
+- **成本**：固件 `114000 B`（43% flash），静态 RAM 还是 `28328 B`（86%，驱动一字节静态变量也没加）。
 
 ## 10. 构建与运行
 
@@ -569,11 +569,11 @@ $env:ARDUINO_DIRECTORIES_USER = '_tmp\arduino15\user'
 **实测构建结果**（`arduino:renesas_uno` 1.6.0 / arm-none-eabi-gcc 7.2.1）：
 
 ```
-Sketch uses 113840 bytes (43%) of program storage space. Maximum is 262144 bytes.
-Global variables use 28216 bytes (86%) of dynamic memory, leaving 4552 bytes for local variables.
+Sketch uses 114000 bytes (43%) of program storage space. Maximum is 262144 bytes.
+Global variables use 28328 bytes (86%) of dynamic memory, leaving 4440 bytes for local variables.
 ```
 
-（0.9.7 加了 OLED+DHT22 两个驱动和 Wire 库，静态 RAM 从 25504 涨到 28216 字节；
+（0.9.7 加了 OLED+DHT22 两个驱动和 Wire 库，静态 RAM 从 25504 涨到 28328 字节；
 本地栈仍由 `vx_fsp.ld` 固定 3 KB，剩下的 1.5 KB 给 EEPROM 库的 1 KB 页缓冲和零头。）
 
 为了把 8KB 抢回来，构建脚本做了两件事（都在 `build_arduino.ps1` 里）：
@@ -655,7 +655,7 @@ bootloader     : 15400 / 15400 bytes intact
 compared       : 97712 bytes at 0x04000
 identical      : 97712 / 97712
 RESULT         : OK - image is in flash
-VX-OS 0.9.9 32-bit protected-multitasking shell
+VX-OS 0.9.10 32-bit protected-multitasking shell
 ```
 
 掉电重启也正常：bootloader 检查 `flash[0x4000] & 0xFF000000 == 0x20000000`（app 的
@@ -681,7 +681,7 @@ include/vx_font.h   5x7 点阵字库（由 tools/gen_font.py 生成，勿手改�
 src/vm.c      解释器 + 手写 MMU（xlate/trap/W^X/页池）
 src/sched.c   映像加载、符号解析、轮转调度、休眠唤醒、trap 处理
 src/fs.c      DOS 风味文件系统（8.3 / 目录 / 连续区段 / 就地追加）
-src/syslib.c  36 个本地函数（控制台/时间/GPIO/OLED/DHT/内存/文件/字符串/扩展）
+src/syslib.c  37 个本地函数（控制台/时间/GPIO/OLED/DHT/内存/文件/字符串/扩展）
 src/cc.c      C 子集编译器（词法 → 语法 → 代码生成 → 映像 + 导出表）
 src/ext.c     扩展库：编译→安装→注册槽位→嵌套调用→卸载
 src/kernel.c  输出助手、控制台行编辑、VXAUTO.BAT、os_init/os_poll 主循环
@@ -748,7 +748,7 @@ tests/                                  测试程序与会话脚本
 - 编译器错误信息给出行号，但某些错误会连带报第二次（`cc_err` 会 `longjmp` 中止，
   恢复路径还在完善中）。
 - 多任务没有优先级、没有互斥量/信号量：控制台输出可能两个任务交错。
-- `EXT` 的模块导出上限 6 个函数、最多 3 个模块、本地库表 48 个槽位（36 个内建 +
+- `EXT` 的模块导出上限 6 个函数、最多 3 个模块、本地库表 48 个槽位（37 个内建 +
   扩展库导出；`VX_MAX_NAT` 曾在省 RAM 时降到 40，结果模块只能装进 3 个导出、
   第 4 个**静默丢失** —— 已改回 48；`cctest -m` 现在会把导出表打出来，别再让这种
   事无声发生）、任务槽 4 个（`VX_MAX_MOD` / `VX_MAX_NAT` / `VX_MAX_PROC` 都可调大，
@@ -759,15 +759,31 @@ tests/                                  测试程序与会话脚本
   判断，屏幕是否真的点亮还得看眼睛 —— 模拟器里 `VX_OLEDDUMP` 那个 128x64 点阵导出
   就是为了在没有屏幕的机器上验证字形与翻页。
 - 编译器上限（`src/cc.c` 顶部的 `CC_MAX_*`，为省 SRAM 收过一次）：
-  代码约 880 字（映像上限 `CC_IMG_MAX` = 4096 字节）、只读/数据各 352 字节、
-  符号 12、补丁 48、函数 12、全局 10、局部 12、结构体 2（成员 6）、
+  只读/数据各 352 字节、符号 12、补丁 48、函数 16、全局 10、局部 12、结构体 2（成员 6）、
   宏 8、前向调用 12、循环嵌套 3、**括号嵌套 8**。
   括号嵌套是直接吃**原生栈**的（每层约 270 字节），所以限到 8 而不是 16 ——
   一个格式怪异的表达式不该把板子带进 HardFault。
+- **代码页比想象的窄**：一个程序的代码 = `ceil(指令数/256)` 页，而板子上只有 6 帧。
+  带上字符串常量（只读页 1）+ 全局变量（数据页 1）+ 栈（1）之后只剩 **3 页代码 = 768 条指令**；
+  只有**完全没有字符串常量**（`ro_len == 0`，文本用 `pc()` 逐字符画）才能用满 4 页。
+  超过就是这个报错，不是编译器的 bug：
+  `error: out of memory frames` / `every frame is mapped - KILL a task (PS), or reserve swap space with SWAP <pages> and try again`。
+  `tests\demo_drift.c` 就是卡在这里（4 页代码 + 只读页 + 数据页 + 栈 = 7 帧 > 6 帧），
+  最后把标题改成逐字符 `pc()` 画、`ro_len` 归零才挤进 6 帧。
+  `MEM` 里的 `mapped pages` 就是当前任务实际占的帧数。
+- **全局变量不能一行多个**：`int a,b,c;` 写全局只声明出第一个（报 `unknown identifier: b`），
+  局部变量则可以这样写。空一格的事，但栽过。
+- 之前那个 `error: line N: expected ) after arguments` 的坑（源码**没**超过 1023 字节也会出现）
+  是**映像缓冲区溢出**：`CC_MAX_CODE` 曾按 `VX_CODE_PAGES*256` = 1024 条算，
+  而 `g_img`（4096B）减去 48B 头只剩 1012 条，于是写到第 1013 条时把紧邻的 `g_tk`
+  （当前 token）覆盖了 —— 报错位置和真正原因完全无关。
+  现在 `CC_MAX_CODE = (CC_IMG_MAX - 48)/4`，且在组装映像前先算
+  头+代码+只读+数据+符号+补丁+导出 的总长度，超了直接
+  `error: image too large: shorten the program (fewer calls, less text)`。
 
 ### 12.1 原生栈：这块板子最容易踩的坑（已修）
 
-RA4M1 有 32 KB SRAM，本固件的静态数据占了 28216 字节（约 27.6 KB）。硬件栈的大小**不是**
+RA4M1 有 32 KB SRAM，本固件的静态数据占了 28328 字节（约 27.6 KB）。硬件栈的大小**不是**
 「剩下多少就有多少」，而是由链接脚本里的 `.stack` 段决定：
 
 - 芯片上电后 `MSP` 取自向量表第 0 个字，而这个字是 **`startup.o` 里那个 1 KB
@@ -1095,3 +1111,82 @@ RTC SD2405AL at 0x32: 2026-12-27 00:44:33  Sun     <- 与 PC 同一秒
   模拟器里跑同一个 `PANEL.C` 就能看到 `VX-OS PANEL / 2026-12-25 12:00:0x / T 20.0~C / H 30.0%`
   四行都排在正确的位置上（模拟器的假 RTC 与假 DHT 是固定值，所以只验版式不验数值）。
 - 屏幕刷新是「整页重画 + 只写变化过的那一页」，`sleep_ms(1000)` 一次，肉眼看不到闪烁。
+
+## 14.4 晶振 vs 单片机自己的钟：`DRIFT.C`（把漂移量一直显示出来）
+
+用户想看「晶振（SD2405 里的 32.768kHz 晶体）到底准不准」。板上其实有两个时钟源：
+
+| 时钟 | 来源 | 怎么读 |
+| --- | --- | --- |
+| 晶振 | SD2405AL 的晶体，掉电走 | `rtc_now(t)` → `2026-12-27 01:18:22` |
+| 单片机自己的钟 | RA4M1 内部 HOCO 48MHz → SysTick → `millis()` | `time_ms()` |
+
+`tests\demo_drift.c`（911 字节，编出 4032 字节映像）把**同一时刻的两种时间**并排画在屏上，
+第三行就是两者的差：
+
+```
+row 0   RTC
+row 1   2026-12-27 01:18:22       <- rtc_now()，晶体时间（含日期）
+row 2   MCU 01:18:22              <- 开机时的晶体时间 + time_ms() 走过的毫秒
+row 3   d+0.3s                    <- MCU 比晶体快多少（负数表示 MCU 慢）
+row 4   T20.6~C H31.5%            <- DHT22 仍然在测
+```
+
+算法就三行：开机时把晶体时间记成 `c0`（秒）、`time_ms()` 记成 `m0`；之后每次
+
+```
+ms  = time_ms() - m0                 // 单片机的钟走过多少毫秒
+now = sod(rtc_now())                 // 晶体说现在是一天中的第几秒
+d   = ms - (now - c0)*1000           // 差值 = 漂移，毫秒
+```
+
+`d` 是毫秒，显示时除以 100 变成 0.1 秒单位交给 `num()`，于是屏幕上就是 `d+0.3s` 这种。
+
+```powershell
+python tools\vxcli.py --port COM8 settime                # 先把电脑时间写进 RTC
+python tools\vxcli.py --port COM8 put tests\demo_drift.c DRIFT.C
+python tools\vxcli.py --port COM8 cmd "CC DRIFT.C"       # compiled: DRIFT.VX  4032 bytes
+python tools\vxcli.py --port COM8 cmd "START DRIFT.C"
+```
+
+想让开机自动挂上，把它写进 `VXAUTO.BAT`（`tools\hw_autoexec_cmds.txt` 就是干这个的）：
+
+```
+VX:\>TYPE VXAUTO.BAT
+START DRIFT.C
+```
+
+板上实测（`VX-OS 0.9.10`，`REBOOT` 之后自动挂起来）：
+
+```
+VX:\>PS
+ PID  STATE    NAME       PC         STEPS
+    2  sleep   DRIFT      0x000003A1  30503
+VX:\>MEM
+physical: 6 x 1KB frames, 0 free
+tasks: 1 / 4  mapped pages: 6
+VX:\>RTC
+RTC SD2405AL at 0x32: 2026-12-27 01:18:12  Sun
+```
+
+拿外部 samp 量了一次漂移（`tools\hw_drift_cmds.txt` = `RTC` + `MEM`，间隔 120 秒）：
+
+```
+01:18:22  uptime 23s
+01:20:22  uptime 143s      <- 晶体 +120s，millis 也 +120s
+```
+
+也就是说这块板子两分钟里漂移小于 1 秒 —— 屏幕第三行会一直在 `d+0.4s` / `d-0.3s` 附近晃，
+要看它慢慢跑偏得挂几十分钟（HOCO 标称 ±1%，一小时最多几十秒）。
+
+要注意的：
+
+- **它要 6 帧**（4 页代码 + 0 页只读 + 1 页数据 + 1 页栈）——正好把物理帧用光，
+  所以别再 `START` 第二个程序。为什么是 4 页代码而不是 3：这个程序的**字符串常量为 0**
+  （标题 `RTC` 是 `pc()` 逐字符画的，见 12 节那条），省下的那一页给了代码。
+- **跨午夜会算错**：`sod()` 只取「一天中的秒数」，`now - c0` 在零点会变成负数。
+  挂一天以上请按 `KILL 2` → `START DRIFT.C` 重来。
+- `RTC SET` 之后 `c0` 不会自动跟着变（程序只在启动时读一次），要重开任务。
+- 模拟器里验版式：`VX_OLEDDUMP` 打出来是
+  `RTC / 2026-12-25 12:00:0x / MCU 12:00:0x / d+0.0s / T20.0~C H30.0%`
+  （模拟器里两个钟同源，所以漂移恒为 0 —— 版式对、数值无意义）。
