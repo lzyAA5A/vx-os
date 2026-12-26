@@ -6,6 +6,7 @@
     vxcli.py --sim put ..\\tests\\t_ctrl.c    upload a C program
     vxcli.py --sim get HELLO.C out.c       download a file
     vxcli.py --sim cmd "RUN T_CTRL.C"      run one command, print its output
+    vxcli.py --port COM8 settime           copy the PC clock into the board's RTC
     vxcli.py --sim term                    interactive terminal (Ctrl-] quits)
     vxcli.py --port COM8 --baud 115200 ... the same on the real board
 
@@ -86,6 +87,17 @@ def cmd_get(args):
     s.link.close()
 
 
+def cmd_settime(args):
+    """Push the PC clock into the board's SD2405 RTC (RTC SET)."""
+    now = time.localtime()
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", now)
+    s = make_session(args)
+    out = s.command("RTC SET " + stamp)
+    sys.stdout.write(out)
+    sys.stdout.write(s.command("RTC"))
+    s.link.close()
+
+
 def cmd_term(args):
     s = make_session(args)
     import threading
@@ -140,6 +152,7 @@ def main():
     p = sub.add_parser("cmd"); p.add_argument("words")
     p = sub.add_parser("put"); p.add_argument("local"); p.add_argument("remote", nargs="?")
     p = sub.add_parser("get"); p.add_argument("remote"); p.add_argument("local", nargs="?")
+    sub.add_parser("settime", help="copy the PC clock into the board's RTC")
     sub.add_parser("term")
 
     args = ap.parse_args()
@@ -148,12 +161,18 @@ def main():
         args.sim_exe = os.path.join(here, "..", "_tmp", "vxos.exe")
     verb = args.verb or "term"
     fn = {"dir": cmd_dir, "list": cmd_list, "cmd": cmd_cmd, "put": cmd_put,
-          "get": cmd_get, "term": cmd_term}[verb]
+          "get": cmd_get, "settime": cmd_settime, "term": cmd_term}[verb]
     try:
         fn(args)
     except vxlink.LinkError as e:
         sys.stderr.write("error: %s\n" % e)
         return 2
+    finally:
+        # The serial reader thread must not keep the port open after we are
+        # done: a lingering process makes the next run fail with
+        # "could not open port 'COM8': PermissionError".  Flush, then leave.
+        sys.stdout.flush()
+        sys.stderr.flush()
     return 0
 
 

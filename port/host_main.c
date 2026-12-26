@@ -367,7 +367,11 @@ int port_i2c_read(int bus, int addr7, void *buf, u32 len)
     u32 i;
     if (bus == 0 && addr7 == 0x32) {           /* the fake RTC answers */
         rtc_sync();
-        for (i = 0; i < len; i++) o[i] = g_rtc[(g_rtc_ptr + (int)i) & 0x1F];
+        /* like the real SD2405AL, a read always starts at register 0x00 no
+         * matter what pointer was written (measured on the chip) - so a
+         * driver that read-modify-writes a control register with a directed
+         * single-byte read breaks here first, not on the board */
+        for (i = 0; i < len; i++) o[i] = g_rtc[i & 0x1F];
         return 0;
     }
     (void)addr7;

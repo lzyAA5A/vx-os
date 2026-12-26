@@ -16,8 +16,17 @@
  *
  * Reading is one transaction: write the register pointer 0x00, then read
  * seven bytes.  Writing is picky - the whole calendar is ignored unless
- * WRTC1 is set first and WRTC2|WRTC3 after it, so reg_rw_modify() does the
- * read-modify-write the Linux driver does with regmap_update_bits(). */
+ * WRTC1 is set first and WRTC2|WRTC3 after it, so rtc_reg_modify() does the
+ * read-modify-write the Linux driver does with regmap_update_bits().
+ *
+ * MEASURED ON THE CHIP (tools probe, 2026-12-27): this part only honours the
+ * register pointer for WRITES.  A read always starts at register 0x00 no
+ * matter what pointer was written - "read register 0x0F, one byte" returns
+ * the SECONDS register, and "read 0x0F, four bytes" returns sec/min/hour/week.
+ * A naive read-modify-write of CTR1 therefore ORs the seconds value into the
+ * control register: the clock started running about twice as fast and the
+ * next rtc_write() was refused outright.  So every control-register read here
+ * is a burst from 0x00 and the byte is picked out of it. */
 #include "vx.h"
 #include "vx_dev.h"
 
@@ -50,13 +59,17 @@ static int rtc_reg_put(int reg, u8 val)
     return (port_i2c_write(RTC_BUS, RTC_ADDR, b, 2) == 0) ? 0 : -1;
 }
 
-/* read-modify-write, the same shape as regmap_update_bits() */
+/* read-modify-write, the same shape as regmap_update_bits() - but the read has
+ * to be a burst from 0x00 because this chip ignores the pointer when reading
+ * (measured, see the note at the top of the file) */
 static int rtc_reg_modify(int reg, u8 mask, u8 val)
 {
-    u8 cur = 0;
-    if (rtc_regs(reg, &cur, 1) != 0) return -1;
-    cur = (u8)((cur & (u8)~mask) | (val & mask));
-    return rtc_reg_put(reg, cur);
+    u8 buf[0x11];
+    int n = reg + 1;
+    if (reg < 0 || n > (int)sizeof(buf)) return -1;
+    if (rtc_regs(REG_SEC, buf, n) != 0) return -1;
+    buf[reg] = (u8)((buf[reg] & (u8)~mask) | (val & mask));
+    return rtc_reg_put(reg, buf[reg]);
 }
 
 static int bcd_dec(u8 v, u8 mask)

@@ -333,6 +333,7 @@ python tools\vxcli.py --sim cmd "RUN T_CTRL.C"     # 敲一条命令并打印输
 python tools\vxcli.py --sim term                   # 交互终端（Ctrl-] 退出）
 python tools\vxcli.py --port COM8 put blink.c      # 同一套命令，换成串口
 python tools\vxcli.py --port COM8 --wake list      # 板子卡在 bootloader 时先唤醒再干活
+python tools\vxcli.py --port COM8 settime          # 把电脑的时间写进板子上的 SD2405 RTC
 ```
 
 串口模式下如果设备一个字节都不回，`vxcli` 会直接报
@@ -483,6 +484,17 @@ RTC SD2405AL at 0x32: 2026-12-27 00:30:00  Sun
   写完 7 个日历寄存器后要清 `TTF`（`0x12`），再按相反顺序关掉写允许。
   `src/rtc.c` 的 `rtc_reg_modify()` 就是干这个的读改写（相当于 `regmap_update_bits()`），
   星期由 `rtc_day_of_week()`（Sakamoto 算法）自己算，不用你填。
+- **踩过的坑（实测，值得单独写一条）：这颗芯片的寄存器指针只对「写」有效，读永远从 `0x00` 开始。**
+  写指针 `0x0F` 再读 1 个字节，拿到的其实是**秒**寄存器；读 4 个字节拿到的就是 秒/分/时/星期。
+  于是「读改写 `CTR1`」会把秒的值当成控制寄存器的旧值写回去（实测写入 `0x50` 落在 `CTR1` 上），
+  结果两个症状同时出现：**时钟跑到约 1.7–2 倍速**（PC 走 6 分钟，它走 10 分钟），
+  随后 **`RTC SET` 直接被拒**（串口报 `error: RTC did not accept the time (no answer at 0x32)`，
+  而 `RTC` 读还正常）。
+  修法：`rtc_reg_modify()` 改成「从 `0x00` 连读 `reg+1` 个字节再从里面取那一字节」。
+  硬件探针（`_tmp\rtc3\`，设置完用 `millis()` 对表）证明修好后 `0x00`→`0x20` 正好 20 秒走 20 秒。
+  PC 模拟器的假 RTC 也照这个脾气改了（读到的一律按从 `0x00` 开始），这样这种 bug 先在模拟器里翻车。
+- **把电脑时间写进去**：`python tools\vxcli.py --port COM8 settime`（发 `RTC SET <本机时间>` 再读回校验）。
+  实测写进去后 `RTC` 与 PC 同一秒对表，隔 100 秒再看仍然零漂移。
 - **新芯片的坑**：出厂/掉电后它把年份写成 `0xFF`、日写成 `0x00`，秒却在正常走
   （实测 `10:06:56` 一直在跳）。所以 `rtc_valid()` 会检查年份 `<= 99`、月 1..12、日 1..31，
   不合法就明确打印「calendar never set」，而不是给你一个 `20165-10-0` 这种鬼日期。
@@ -1021,3 +1033,50 @@ clock demo done
 ```
 
 每秒刷一次 OLED 第 3 行，五秒后结束 —— 走时、显示、退出都齐了。
+
+## 14.3 常驻面板 `PANEL.C`（时间 + 温湿度一直挂在屏幕上）
+
+`tests\demo_panel.c`（804 字节）把两块硬件合到一块屏上，用**后台任务**跑，所以串口还能继续用：
+
+```
+row 0   VX-OS PANEL
+row 1   2026-12-27 00:44:33        <- rtc_now()，每秒重读
+row 2   T 20.6~C                   <- dht_temp(7)
+row 3   H 31.5%                    <- dht_hum(7)
+```
+
+`~` 会渲染成度数符号（字体里 `0x5F` 那个字形），负数、`x.x` 一位小数由 `pc()/num()` 两个小函数拼出来。
+
+```powershell
+python tools\vxcli.py --port COM8 settime                 # 先把电脑时间写进 RTC
+python tools\vxcli.py --port COM8 put tests\demo_panel.c PANEL.C
+python tools\vxcli.py --port COM8 cmd "CC PANEL.C"        # compiled: PANEL.VX  2800 bytes
+python tools\vxcli.py --port COM8 cmd "START PANEL.C"     # 后台跑，串口继续可用
+```
+
+板上实测（`START` 之后串口每秒一行日志，`PS` 里它在 sleep 等下一次采样）：
+
+```
+VX:\>START PANEL.C
+[pid 2] PANEL started in background
+T=206 H=315
+T=206 H=314
+VX:\>PS
+ PID  STATE    NAME       PC         STEPS
+    2  sleep   PANEL      0x0000024D  21911
+VX:\>RTC
+RTC SD2405AL at 0x32: 2026-12-27 00:44:33  Sun     <- 与 PC 同一秒
+```
+
+注意事项（都是真踩到的）：
+
+- **它要吃掉全部 6 个物理页**（`MEM` 里 `6 free` → `0 free`），所以想再跑第二个任务得先
+  `KILL 2`，或者 `SWAP 3` 腾地方；这也是为什么它是 `START` 而不是 `RUN`（`RUN` 在前台，
+  会一直占着 shell 直到它退出，而这个程序是死循环）。
+- **磁盘也要够**：`CC` 出来的镜像 2800 字节，第一次就是卡在
+  `error: cannot write image (disk full?)` —— 那时盘上 6 个旧 demo（IO/DEMO/LIVE/CLOCK）占满了，
+  `DEL` 掉几个就有了。
+- **PC 模拟器能先验版式**：`VX_OLEDDUMP` 环境变量会把 128x64 的画面打成 ASCII 图，
+  模拟器里跑同一个 `PANEL.C` 就能看到 `VX-OS PANEL / 2026-12-25 12:00:0x / T 20.0~C / H 30.0%`
+  四行都排在正确的位置上（模拟器的假 RTC 与假 DHT 是固定值，所以只验版式不验数值）。
+- 屏幕刷新是「整页重画 + 只写变化过的那一页」，`sleep_ms(1000)` 一次，肉眼看不到闪烁。
