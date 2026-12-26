@@ -16,6 +16,7 @@ the board over its USB serial console.  Both use the same protocol.
 
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -88,13 +89,39 @@ def cmd_get(args):
 
 
 def cmd_settime(args):
-    """Push the PC clock into the board's SD2405 RTC (RTC SET)."""
-    now = time.localtime()
-    stamp = time.strftime("%Y-%m-%d %H:%M:%S", now)
+    """Push the PC clock into the board's SD2405 RTC (RTC SET).
+
+    The chip only stores whole seconds and restarts its sub-second counter when
+    the write lands, so a plain "read the clock, send it" ends up a second
+    behind (you can watch that on the OLED).  Here the command is aimed at the
+    moment the PC clock rolls over: wait until (next whole second minus the
+    measured one-way latency), then send exactly that second.
+    """
     s = make_session(args)
+    t0 = time.time()
+    s.command("VER")                          # measure, do not guess
+    oneway = (time.time() - t0) / 2.0
+    oneway = max(0.02, min(oneway, 0.60))
+
+    target = float(int(time.time()) + 1)      # the whole second we aim at
+    wait = target - oneway - time.time()
+    if wait > 0.0:
+        time.sleep(wait)
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(target))
     out = s.command("RTC SET " + stamp)
+    sys.stdout.write("aimed at second %s (one-way latency %.0f ms)\n"
+                     % (stamp, oneway * 1000.0))
     sys.stdout.write(out)
-    sys.stdout.write(s.command("RTC"))
+
+    rd = s.command("RTC")
+    sys.stdout.write(rd)
+    m = re.search(r"(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)", rd)
+    if m:
+        got = int(time.mktime((int(m.group(1)), int(m.group(2)),
+                               int(m.group(3)), int(m.group(4)),
+                               int(m.group(5)), int(m.group(6)), 0, 0, -1)))
+        delta = got - int(time.time())
+        sys.stdout.write("check: rtc - pc = %+d s\n" % delta)
     s.link.close()
 
 
